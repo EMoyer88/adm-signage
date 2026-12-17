@@ -121,6 +121,13 @@
       <button id="setNewPasswordBtn" class="btn-primary" style="width:100%;">Update password</button>
       <div id="resetConfirmError" style="color:#ff9b95; font-size:13px; margin-top:10px; min-height:16px;"></div>
     </div>
+    <div id="mfa-view" style="display:none;">
+      <h2 style="font-family:'Oswald', sans-serif; margin-bottom:16px; letter-spacing:0.03em;">Two-factor code</h2>
+      <p style="font-size:13px; color:#a39c92; margin-bottom:14px;">This account has two-factor turned on. Open your authenticator app and enter the 6-digit code for supabase.erikmoyer.me.</p>
+      <input id="mfaCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="6-digit code" style="width:100%; padding:9px 11px; margin-bottom:14px; border-radius:6px; border:1px solid #3a3a3a; background:#141414; color:#f5f2ec; letter-spacing:0.2em;">
+      <button id="mfaBtn" class="btn-primary" style="width:100%;">Continue</button>
+      <div id="mfaError" style="color:#ff9b95; font-size:13px; margin-top:10px; min-height:16px;"></div>
+    </div>
     <div id="register-view" style="display:none;">
       <h2 style="font-family:'Oswald', sans-serif; margin-bottom:16px; letter-spacing:0.03em;">Request access</h2>
       <input id="regEmail" type="email" placeholder="you@admoyer.com" autocomplete="username" style="width:100%; padding:9px 11px; margin-bottom:10px; border-radius:6px; border:1px solid #3a3a3a; background:#141414; color:#f5f2ec;">
@@ -255,6 +262,11 @@ const resetCode = document.getElementById('resetCode');
 const verifyCodeBtn = document.getElementById('verifyCodeBtn');
 let resetEmail = '';
 
+const mfaView = document.getElementById('mfa-view');
+const mfaCode = document.getElementById('mfaCode');
+const mfaBtn = document.getElementById('mfaBtn');
+const mfaError = document.getElementById('mfaError');
+
 const resetConfirmView = document.getElementById('reset-confirm-view');
 const newPassword = document.getElementById('newPassword');
 const newPasswordConfirm = document.getElementById('newPasswordConfirm');
@@ -262,7 +274,7 @@ const setNewPasswordBtn = document.getElementById('setNewPasswordBtn');
 const resetConfirmError = document.getElementById('resetConfirmError');
 
 function showView(view) {
-  [signinView, registerView, forgotView, resetConfirmView].forEach(v => v.style.display = 'none');
+  [signinView, registerView, forgotView, resetConfirmView, mfaView].forEach(v => v.style.display = 'none');
   view.style.display = 'block';
 }
 
@@ -369,10 +381,42 @@ async function doVerifyCode() {
   if (error) { forgotError.textContent = error.message; return; }
   resetCode.value = '';
   forgotSuccess.textContent = '';
+  await proceedToNewPassword();
+}
+verifyCodeBtn.addEventListener('click', doVerifyCode);
+
+// After a recovery session exists: if the account has two-factor (e.g. from the Fixed Assets app),
+// Supabase won't allow a password change until the authenticator code is entered too.
+async function proceedToNewPassword() {
+  loginGate.style.display = 'flex';
+  const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (data && data.nextLevel === 'aal2' && data.currentLevel !== 'aal2') {
+    mfaError.textContent = '';
+    mfaCode.value = '';
+    showView(mfaView);
+    mfaCode.focus();
+  } else {
+    resetConfirmError.textContent = '';
+    showView(resetConfirmView);
+  }
+}
+
+async function doMfaVerify() {
+  mfaError.textContent = '';
+  const code = mfaCode.value.trim();
+  if (!code) { mfaError.textContent = 'Enter the code from your authenticator app.'; return; }
+  const { data: f, error: fe } = await supabase.auth.mfa.listFactors();
+  if (fe) { mfaError.textContent = fe.message; return; }
+  const factor = (f.totp || []).find(x => x.status === 'verified');
+  if (!factor) { mfaError.textContent = 'No two-factor entry found on this account.'; return; }
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+  if (error) { mfaError.textContent = error.message; return; }
+  mfaCode.value = '';
   resetConfirmError.textContent = '';
   showView(resetConfirmView);
 }
-verifyCodeBtn.addEventListener('click', doVerifyCode);
+mfaBtn.addEventListener('click', doMfaVerify);
+mfaCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') doMfaVerify(); });
 resetCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') doVerifyCode(); });
 forgotBtn.addEventListener('click', doForgotPassword);
 forgotEmail.addEventListener('keydown', (e) => { if (e.key === 'Enter') doForgotPassword(); });
@@ -385,7 +429,10 @@ async function doSetNewPassword() {
   if (pw !== pw2) { resetConfirmError.textContent = 'Passwords do not match.'; return; }
 
   const { error } = await supabase.auth.updateUser({ password: pw });
-  if (error) { resetConfirmError.textContent = error.message; return; }
+  if (error) {
+    if (/AAL2/i.test(error.message)) { await proceedToNewPassword(); return; }
+    resetConfirmError.textContent = error.message; return;
+  }
 
   newPassword.value = '';
   newPasswordConfirm.value = '';
@@ -403,8 +450,8 @@ newPasswordConfirm.addEventListener('keydown', (e) => { if (e.key === 'Enter') d
 // treating the recovery token as a normal login).
 supabase.auth.onAuthStateChange((event) => {
   if (event === 'PASSWORD_RECOVERY') {
-    loginGate.style.display = 'flex';
-    showView(resetConfirmView);
+    // deferred: calling auth methods inside this callback can deadlock supabase-js
+    setTimeout(proceedToNewPassword, 0);
   }
 });
 
@@ -771,7 +818,11 @@ publishBtn.onclick = async () => {
         store_id: storeId, position: i, type: it.type, url: it.url || null,
         eyebrow: it.eyebrow || null, title: it.title || null,
         subtitle: it.subtitle || null, price: it.price || null, unit: it.unit || null,
-        duration: it.duration || null, fullscreen: !!it.fullscreen, start_seconds: it.start_seconds || 0
+        duration: it.duration || null, fullscreen: !!it.fullscreen, start_seconds: it.start_seconds || 0,
+        label: it.label || null,
+        schedule_enabled: !!it.schedule_enabled,
+        schedule_on: it.schedule_enabled && it.schedule_on ? it.schedule_on : null,
+        schedule_through: it.schedule_enabled && it.schedule_through ? it.schedule_through : null
       }));
       const { error: insErr } = await supabase.from('signage_items').insert(rows);
       if (insErr) throw insErr;
