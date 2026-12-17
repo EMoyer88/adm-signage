@@ -149,6 +149,8 @@
     <label style="font-size:13px;">Editing store:</label>
     <select id="storeSelect"></select>
     <button class="btn-secondary btn-small" id="newStoreBtn">+ New store</button>
+    <span id="whoami" style="font-size:12px; color:#a39c92; margin-left:10px;"></span>
+    <button class="btn-secondary btn-small" id="signOutBtn">Sign out</button>
   </div>
 </header>
 
@@ -307,6 +309,7 @@ async function enforceApproval(session) {
     return false;
   }
   loginGate.style.display = 'none';
+  document.getElementById('whoami').textContent = email;
   loadPendingRequests();
   return true;
 }
@@ -485,6 +488,17 @@ async function reviewRequest(id, status) {
   loadPendingRequests();
 }
 
+
+async function doSignOut() {
+  await supabase.auth.signOut();
+  loginPassword.value = '';
+  loginError.textContent = '';
+  document.getElementById('whoami').textContent = '';
+  pendingPanel.style.display = 'none';
+  showView(signinView);
+  loginGate.style.display = 'flex';
+}
+document.getElementById('signOutBtn').addEventListener('click', doSignOut);
 
 loginBtn.addEventListener('click', doLogin);
 loginPassword.addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
