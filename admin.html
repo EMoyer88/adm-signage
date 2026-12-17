@@ -99,9 +99,14 @@
 
     <div id="forgot-view" style="display:none;">
       <h2 style="font-family:'Oswald', sans-serif; margin-bottom:16px; letter-spacing:0.03em;">Reset password</h2>
-      <p style="font-size:13px; color:#a39c92; margin-bottom:14px;">Enter your email and we'll send a reset link.</p>
+      <p style="font-size:13px; color:#a39c92; margin-bottom:14px;">Enter your email and we'll send you a reset code.</p>
       <input id="forgotEmail" type="email" placeholder="you@admoyer.com" autocomplete="username" style="width:100%; padding:9px 11px; margin-bottom:14px; border-radius:6px; border:1px solid #3a3a3a; background:#141414; color:#f5f2ec;">
-      <button id="forgotBtn" class="btn-primary" style="width:100%;">Send reset link</button>
+      <button id="forgotBtn" class="btn-primary" style="width:100%;">Send reset code</button>
+      <div id="codeStep" style="display:none; margin-top:16px; padding-top:14px; border-top:1px solid #3a3a3a;">
+        <p style="font-size:13px; color:#a39c92; margin-bottom:10px;">Enter the 6-digit code from the email.</p>
+        <input id="resetCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="6-digit code" style="width:100%; padding:9px 11px; margin-bottom:10px; border-radius:6px; border:1px solid #3a3a3a; background:#141414; color:#f5f2ec; letter-spacing:0.2em;">
+        <button id="verifyCodeBtn" class="btn-primary" style="width:100%;">Verify code</button>
+      </div>
       <div id="forgotError" style="color:#ff9b95; font-size:13px; margin-top:10px; min-height:16px;"></div>
       <div id="forgotSuccess" style="color:#8fd19e; font-size:13px; margin-top:10px; min-height:16px;"></div>
       <p style="margin-top:14px; font-size:13px; text-align:center;">
@@ -245,6 +250,11 @@ const forgotBtn = document.getElementById('forgotBtn');
 const forgotError = document.getElementById('forgotError');
 const forgotSuccess = document.getElementById('forgotSuccess');
 
+const codeStep = document.getElementById('codeStep');
+const resetCode = document.getElementById('resetCode');
+const verifyCodeBtn = document.getElementById('verifyCodeBtn');
+let resetEmail = '';
+
 const resetConfirmView = document.getElementById('reset-confirm-view');
 const newPassword = document.getElementById('newPassword');
 const newPasswordConfirm = document.getElementById('newPasswordConfirm');
@@ -262,6 +272,7 @@ showForgot.addEventListener('click', (e) => {
   e.preventDefault();
   forgotError.textContent = '';
   forgotSuccess.textContent = '';
+  codeStep.style.display = 'none';
   showView(forgotView);
 });
 showSigninFromForgot.addEventListener('click', (e) => { e.preventDefault(); showView(signinView); });
@@ -342,9 +353,27 @@ async function doForgotPassword() {
   const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
   if (error) { forgotError.textContent = error.message; return; }
 
-  forgotSuccess.textContent = 'Check your email for a reset link.';
-  forgotEmail.value = '';
+  resetEmail = email;
+  forgotSuccess.textContent = 'Check your email. Enter the code below (or click the link if the email has one).';
+  codeStep.style.display = 'block';
+  resetCode.focus();
 }
+
+async function doVerifyCode() {
+  forgotError.textContent = '';
+  const token = resetCode.value.trim();
+  const email = resetEmail || forgotEmail.value.trim().toLowerCase();
+  if (!email) { forgotError.textContent = 'Enter your email above first.'; return; }
+  if (!token) { forgotError.textContent = 'Enter the code from the email.'; return; }
+  const { error } = await supabase.auth.verifyOtp({ email, token, type: 'recovery' });
+  if (error) { forgotError.textContent = error.message; return; }
+  resetCode.value = '';
+  forgotSuccess.textContent = '';
+  resetConfirmError.textContent = '';
+  showView(resetConfirmView);
+}
+verifyCodeBtn.addEventListener('click', doVerifyCode);
+resetCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') doVerifyCode(); });
 forgotBtn.addEventListener('click', doForgotPassword);
 forgotEmail.addEventListener('keydown', (e) => { if (e.key === 'Enter') doForgotPassword(); });
 
